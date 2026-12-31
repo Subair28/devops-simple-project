@@ -1,6 +1,5 @@
 name: CI
 
-# Run on every push and on pull requests to main
 on:
   push:
   pull_request:
@@ -10,15 +9,36 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      # Download your repo onto the runner
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # Run the same script you use locally, so local and CI behave the same way
       - name: Build, run, and check the app
         run: ./scripts/deploy.sh
 
-      # Always clean up the container, even if the check failed
       - name: Stop container
         if: always()
         run: docker rm -f hello || true
+
+  publish:
+    # Only publish from main, and only after the test job passes
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # lets the job push to GHCR
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Log in with the token GitHub provides automatically, so no password is needed
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # GHCR image names must be lowercase, so convert the owner and repo name
+      - name: Build and push image
+        run: |
+          IMAGE=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
